@@ -609,8 +609,8 @@ html[data-theme="dark"] .btn-primary{color:#1A1000;}
 .timing-gap-dot{position:absolute;top:50%;width:14px;height:14px;border-radius:50%;background:var(--accent);transform:translate(-50%,-50%);box-shadow:0 0 0 4px var(--accent-soft);animation:popIn .5s var(--spring) backwards;}
 /* hasil sebagai timeline */
 .timing-result-row{position:relative;display:flex;align-items:center;justify-content:space-between;padding:14px 18px 14px 56px;gap:10px;animation:riseIn .5s var(--ease-out) backwards;}
-.timing-result-row::before{content:'';position:absolute;left:22px;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:var(--bg-elev);border:3px solid var(--accent);z-index:1;}
-.timing-result-row::after{content:'';position:absolute;left:28px;top:50%;width:2px;height:100%;background:var(--accent-soft);}
+.timing-result-row::before{content:'';position:absolute;left:22px;top:50%;box-sizing:border-box;width:20px;height:20px;margin-top:-10px;border-radius:50%;background:var(--bg-elev);border:3px solid var(--accent);z-index:1;}
+.timing-result-row::after{content:'';position:absolute;left:31px;top:50%;width:2px;height:100%;background:var(--accent-soft);}
 .timing-result-row:last-child::after{display:none;}
 .timing-result-row:first-child::before,.timing-result-row:last-child::before{background:var(--accent);}
 .timing-result-meta{display:flex;flex-direction:column;gap:1px;}
