@@ -7,7 +7,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const css = document.createElement('style');
   css.textContent = `
-  .chat-fab{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom) + 18px);z-index:45}
   .chat-btn{position:relative}
   .chat-badge{position:absolute;top:-4px;right:-4px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:var(--red);color:#fff;font-family:inherit;font-size:11px;font-weight:700;line-height:19px;display:none}
   .chat-log{height:46vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 2px}
@@ -21,7 +20,13 @@ document.addEventListener('DOMContentLoaded', () => {
   .chat-row small{display:block;color:var(--label-2);margin-top:3px}
   .chat-row.unread{box-shadow:inset 4px 0 0 var(--red)}
   .chat-list{max-height:60vh;overflow-y:auto}
-  .dev-log-send{margin-top:8px}`;
+  .dev-log-send{margin-top:8px}
+  .chat-note{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 10px);width:calc(100% - 24px);max-width:456px;z-index:480;padding:14px;border-radius:22px;background:var(--bg-elev);color:var(--label);box-shadow:var(--shadow-pop);display:none}
+  .chat-note p{margin:4px 0 10px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:30vh;overflow-y:auto}
+  .chat-note div,.chat-dur{display:flex;gap:8px}
+  .chat-dur{margin-top:10px;align-items:center}
+  .chat-dur input,.chat-dur select{border:0;border-radius:12px;padding:8px 10px;background:var(--well);color:var(--label);font-family:inherit;font-size:16px}
+  .chat-dur input{width:80px}`;
   document.head.appendChild(css);
 
   const BELL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12z"/></svg><span class="chat-badge"></span>';
@@ -35,8 +40,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const el = btn.querySelector('.chat-badge');
     el.textContent = n > 9 ? '9+' : n; el.style.display = n ? 'block' : 'none';
   };
-  const fab = makeBtn('nav-btn chat-fab', 'Pesan dari developer', () => openDevice());
-  document.querySelector('.app-shell').appendChild(fab);
+  const fab = makeBtn('nav-btn', 'Chat developer', () => openDevice());
+  fab.style.display = 'none'; // muncul hanya jika sudah ada percakapan
+  $('themeToggle').before(fab);
+  const note = document.createElement('div');
+  note.className = 'chat-note'; note.setAttribute('role', 'alert');
+  note.innerHTML = '<b></b><p></p><div><button class="btn btn-primary">Balas</button><button class="btn">Tutup</button></div>';
+  document.body.appendChild(note);
   const devBtn = makeBtn('icon-btn', 'Pesan device', () => openInbox());
   document.querySelector('.dev-header-actions').prepend(devBtn);
 
@@ -101,26 +111,56 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /* ---------- sisi device ---------- */
-  let mine = [], all = [];
+  let mine = [], all = [], current = null;
   const seen = () => Number(localStorage.getItem('ds_chat_seen') || 0);
-  const merged = () => mine.concat(all.map(b => ({ ...b, from: 'dev', all: true }))).sort((a, b) => a.at - b.at);
+  const closed = () => JSON.parse(localStorage.getItem('ds_chat_closed') || '[]');
+  const active = () => all.filter(b => b.expiresAt > Date.now());
+  const sorted = () => mine.slice().sort((a, b) => a.at - b.at);
   function refreshDevice() {
-    if (isOpen() && view === 'broadcast') paint(all.slice().reverse().map(b => ({ ...b, from: 'dev', all: true })), 'dev');
     if (isOpen() && view === 'device') {
-      paint(merged(), 'device');
+      paint(sorted(), 'device');
       localStorage.setItem('ds_chat_seen', String(Date.now()));
     }
-    badge(fab, merged().filter(m => m.from === 'dev' && m.at > seen()).length);
+    const fresh = sorted().filter(m => m.from === 'dev' && m.at > seen());
+    badge(fab, fresh.length);
+    fab.style.display = mine.length ? '' : 'none';
+    // Pesan pribadi didahulukan, lalu pengumuman yang masih berlaku
+    const b = active().find(x => !closed().includes(x.id));
+    current = fresh.length ? { text: fresh[fresh.length - 1].text } : b || null;
+    note.style.display = current ? 'block' : 'none';
+    if (!current) return;
+    note.querySelector('b').textContent = current.id ? 'Pengumuman developer' : 'Pesan dari developer';
+    note.querySelector('p').textContent = current.text;
   }
-  function openDevice() {
+  function dismiss(n) {
+    if (n.id) localStorage.setItem('ds_chat_closed', JSON.stringify(closed().concat(n.id).slice(-50)));
+    else localStorage.setItem('ds_chat_seen', String(Date.now()));
+    refreshDevice();
+  }
+  function openDevice(announcement) {
     askPermission(); view = 'device';
-    openThread('Pesan Developer', async text => send(me, 'device', text, (await app.getDeviceInfo()).label));
+    openThread('Chat Developer', async text => {
+      const reply = announcement ? '[Balasan pengumuman] ' + text : text;
+      await send(me, 'device', reply, (await app.getDeviceInfo()).label);
+    });
+    if (announcement) {
+      $('chatText').maxLength = 470;
+      $('chatText').placeholder = 'Balas: ' + announcement.slice(0, 60);
+    }
     setTimeout(refreshDevice, 50);
   }
+  const [replyBtn, closeBtn] = note.querySelectorAll('button');
+  replyBtn.addEventListener('click', () => {
+    const n = current; dismiss(n); openDevice(n.id ? n.text : null);
+  });
+  closeBtn.addEventListener('click', () => dismiss(current));
   watch(db.collection('chats').doc(me).collection('messages').orderBy('at', 'desc').limit(100),
     l => { mine = l; refreshDevice(); }, m => { if (m.from === 'dev') notify('Pesan baru dari developer'); });
-  watch(db.collection('broadcasts').orderBy('at', 'desc').limit(30),
-    l => { all = l; refreshDevice(); }, () => notify('Pengumuman baru dari developer'));
+  db.collection('broadcasts').orderBy('at', 'desc').limit(30).onSnapshot(s2 => {
+    all = s2.docs.map(d => ({ ...d.data(), id: d.id }));
+    refreshDevice(); paintActive();
+  }, fail);
+  setInterval(() => { refreshDevice(); paintActive(); }, 15000); // hilangkan yang kedaluwarsa
 
   /* ---------- sisi developer ---------- */
   let chats = [], stops = [], stopThread = null;
@@ -132,7 +172,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function paintInbox() {
     badge(devBtn, chats.filter(unread).length);
     const list = $('chatInbox'); if (!list || view !== 'inbox') return;
-    list.innerHTML = row('*', 'Kirim ke semua device', 'Pengumuman')
+    list.innerHTML = row('*', 'Notifikasi semua device', 'Dengan batas waktu')
       + row('+', 'Pesan ke device tertentu', 'Pilih dari daftar device')
       + chats.map(c => row(c.deviceId, name(c), (c.lastFrom === 'dev' ? 'Anda: ' : '') + c.lastText + ' (' + time(c.lastAt) + ')', unread(c) ? 'unread' : '')).join('');
   }
@@ -168,10 +208,33 @@ document.addEventListener('DOMContentLoaded', () => {
       if (c && unread(c)) ref.set({ devReadAt: Date.now() }, { merge: true }).catch(fail);
     }, fail);
   }
+  function paintActive() {
+    const list = $('chatActive'); if (!list) return;
+    list.innerHTML = active().map(b => row(b.id, b.text, 'Berlaku sampai ' + time(b.expiresAt) + '. Ketuk untuk menghentikan.')).join('')
+      || '<div class="empty-state"><p>Tidak ada notifikasi aktif.</p></div>';
+  }
   function openBroadcast() {
     view = 'broadcast';
-    openThread('Semua Device', text => db.collection('broadcasts').add({ text, at: Date.now() }));
-    paint(all.slice().reverse().map(b => ({ ...b, from: 'dev', all: true })), 'dev');
+    app.openSheet('Notifikasi Semua Device', '<div id="chatRoot"><div class="chat-form"><textarea id="chatText" rows="3" maxlength="300" placeholder="Isi notifikasi"></textarea></div>'
+      + '<div class="chat-dur">Berlaku <input id="chatDur" type="number" min="1" value="1" inputmode="numeric">'
+      + '<select id="chatUnit"><option value="1">menit</option><option value="60" selected>jam</option><option value="1440">hari</option></select></div>'
+      + '<button class="btn btn-primary" id="chatSend" style="margin:12px 0">Kirim notifikasi</button>'
+      + '<div class="chat-list" id="chatActive" style="max-height:30vh"></div></div>', body => {
+      body.querySelector('#chatSend').addEventListener('click', () => {
+        const input = body.querySelector('#chatText'), text = input.value.trim();
+        const minutes = Number(body.querySelector('#chatDur').value) * Number(body.querySelector('#chatUnit').value);
+        if (!text || !(minutes > 0)) return app.showToast('Isi pesan dan durasi.');
+        const at = Date.now();
+        input.value = '';
+        db.collection('broadcasts').add({ text, at, expiresAt: at + minutes * 60000 }).catch(fail);
+        app.showToast('Notifikasi dikirim', 'ok');
+      });
+      body.querySelector('#chatActive').addEventListener('click', e => {
+        const b = e.target.closest('.chat-row');
+        if (b) db.collection('broadcasts').doc(b.dataset.id).delete().catch(fail);
+      });
+    });
+    paintActive();
   }
 
   auth.onAuthStateChanged(user => {
@@ -187,13 +250,14 @@ document.addEventListener('DOMContentLoaded', () => {
   new MutationObserver(() => {
     logArea.querySelectorAll('.dev-log-card').forEach(card => {
       const block = card.querySelector('.dev-log-block');
-      if (!block || !card.querySelector('.dev-log-status.fail') || card.querySelector('.dev-log-send')) return;
+      if (!block || card.querySelector('.dev-log-send')) return;
       const b = document.createElement('button');
-      b.className = 'btn btn-primary dev-log-send'; b.textContent = 'Kirim pesan ke device';
+      b.className = 'btn btn-primary dev-log-send'; b.textContent = 'Chat device ini';
       b.addEventListener('click', () => {
         const when = card.querySelector('.dev-log-time').textContent;
         const profile = card.querySelector('.dev-log-row .v').textContent;
-        openDevThread(block.dataset.deviceId, 'Hasil ' + profile + ' (' + when + ') di luar standar. Mohon dicek dan balas tindakan yang dilakukan.');
+        const out = card.querySelector('.dev-log-status.fail');
+        openDevThread(block.dataset.deviceId, out ? 'Hasil ' + profile + ' (' + when + ') di luar standar. Mohon dicek.' : '');
       });
       card.appendChild(b);
     });
