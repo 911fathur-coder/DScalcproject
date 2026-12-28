@@ -6,10 +6,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // HP milik developer: cukup login sekali, sesi tetap tersimpan
   const OWNER_ID = 'dev_mnu3oebjmr7d01j0';
   const isOwner = me === OWNER_ID;
-  let signedIn = false, fails = [], ownerAlert = null;
+  let signedIn = false, fails = [], changes = [], ownerAlert = null, tab = 'chat';
   const ownerOn = () => isOwner && signedIn;
-  const logSeen = () => Number(localStorage.getItem('ds_owner_logs') || 0);
-  const newFails = () => fails.filter(l => l.timestamp > logSeen());
+  const seenAt = key => Number(localStorage.getItem('ds_seen_' + key) || 0);
+  const newFails = () => fails.filter(l => l.timestamp > seenAt('outspec'));
+  const newChanges = () => changes.filter(c => c.at > seenAt('standar'));
   if (isOwner) {
     // Menutup panel tidak logout di HP ini
     const closePanel = app.closeDevPanel.bind(app);
@@ -46,6 +47,12 @@ document.addEventListener('DOMContentLoaded', () => {
   #chatThread textarea{height:46px;border-radius:23px;padding:12px 16px}
   #chatThread #chatSend{width:46px;height:46px;min-height:0;padding:0;border-radius:50%;display:grid;place-items:center}
   #chatSend svg{width:21px;height:21px}
+  .app-picker-btn.chat-pulse{animation:chatPulse 1.3s ease-out infinite}
+  @media (prefers-reduced-motion:reduce){.app-picker-btn.chat-pulse{animation:none;box-shadow:0 0 0 3px var(--red)}}
+  .chat-tabs{display:flex;gap:6px;margin-bottom:10px}
+  .chat-tabs button{flex:1;border:0;border-radius:14px;padding:9px 4px;background:var(--well);color:var(--label);font-family:inherit;font-weight:700;font-size:13px}
+  .chat-tabs button.on{background:var(--accent);color:#1A1000}
+  .chat-tabs i{font-style:normal;display:inline-block;margin-left:5px;min-width:17px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;line-height:17px}
   .chat-note{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 10px);width:calc(100% - 24px);max-width:456px;z-index:480;padding:14px;border-radius:22px;background:var(--bg-elev);color:var(--label);box-shadow:var(--shadow-pop);display:none}
   .chat-note p{margin:4px 0 10px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:30vh;overflow-y:auto}
   .chat-note div,.chat-dur{display:flex;gap:8px}
@@ -81,9 +88,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!list) return;
     const n = ownerOn() ? ownerCount() : unreadCount();
     const item = document.createElement('button');
-    item.className = 'app-picker-btn';
+    item.className = 'app-picker-btn' + (n ? ' chat-pulse' : '');
     item.innerHTML = '<span class="app-picker-icon" style="background:var(--accent);color:#fff">' + BELL + '</span><span class="app-picker-text"><span class="app-picker-title">' + (ownerOn() ? 'Inbox Developer' : 'Chat Developer') + '</span>'
-      + '<span class="app-picker-desc">' + (n ? n + ' pesan baru' : 'Buka percakapan') + '</span></span>';
+      + '<span class="app-picker-desc">' + (!n ? 'Buka percakapan' : ownerOn() ? [[chats.filter(unread).length, 'chat'], [newFails().length, 'outspec'], [newChanges().length, 'standar']].filter(x => x[0]).map(x => x[0] + ' ' + x[1]).join(', ') : n + ' pesan baru') + '</span></span>';
     item.addEventListener('click', () => ownerOn() ? openInbox() : openDevice());
     list.prepend(item);
   };
@@ -217,7 +224,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   const [replyBtn, closeBtn] = note.querySelectorAll('button');
   replyBtn.addEventListener('click', () => {
-    const n = current; dismiss(n); if (n.owner) return openInbox(); openDevice(n.id ? n.text : null);
+    const n = current; dismiss(n); if (n.owner) return openInbox(n.tab); openDevice(n.id ? n.text : null);
   });
   closeBtn.addEventListener('click', () => dismiss(current));
   watch(db.collection('chats').doc(me).collection('messages').orderBy('at', 'desc').limit(100),
@@ -235,36 +242,64 @@ document.addEventListener('DOMContentLoaded', () => {
   const row = (id, title, sub, cls) => '<button class="chat-row ' + (cls || '') + '" data-id="' + esc(id) + '"><b>'
     + esc(title) + '</b><small>' + esc(sub) + '</small></button>';
 
-  const ownerCount = () => chats.filter(unread).length + newFails().length;
-  const alertOwner = (title, text) => { ownerAlert = { owner: true, title, text }; refreshDevice(); notify(title + ': ' + text); };
+  const ownerCount = () => chats.filter(unread).length + newFails().length + newChanges().length;
+  const alertOwner = (where, title, text) => {
+    ownerAlert = { owner: true, tab: where, title, text }; refreshDevice(); notify(title + ': ' + text);
+  };
   const logName = l => (app._devNick || {})[l.deviceId] || l.deviceLabel || l.deviceId;
+  const empty = text => '<div class="empty-state"><p>' + text + '</p></div>';
 
+  function markSeen() {
+    const items = tab === 'outspec' ? fails.map(l => l.timestamp) : tab === 'standar' ? changes.map(c => c.at) : null;
+    if (items) localStorage.setItem('ds_seen_' + tab, String(Math.max(Date.now(), ...items)));
+    if (ownerAlert && ownerAlert.tab === tab) ownerAlert = null;
+  }
   function paintInbox() {
+    const list = view === 'inbox' && isOpen() ? $('chatInbox') : null;
+    if (list) markSeen();
+    const counts = [chats.filter(unread).length, newFails().length, newChanges().length];
+    badge(devBtn, counts[0] + counts[1] + counts[2]);
     if (isOwner) refreshDevice();
-    badge(devBtn, chats.filter(unread).length);
-    const list = $('chatInbox'); if (!list || view !== 'inbox') return;
-    list.innerHTML = row('*', 'Notifikasi semua device', 'Dengan batas waktu')
-      + row('+', 'Pesan ke device tertentu', 'Pilih dari daftar device')
-      + (ownerOn() ? fails.slice(0, 10).map(l => row('log:' + l.deviceId, 'Outspec: ' + logName(l), (l.profileName || '') + ' (' + time(l.timestamp) + ')')).join('') : '')
-      + chats.map(c => row(c.deviceId, name(c), (c.lastFrom === 'dev' ? 'Anda: ' : '') + c.lastText + ' (' + time(c.lastAt) + ')', unread(c) ? 'unread' : '')).join('')
-      + (ownerOn() ? row('logout', 'Keluar akun developer', 'Notifikasi developer di HP ini berhenti') : '');
+    if (!list) return;
+    $('chatTabs').innerHTML = [['chat', 'Chat'], ['outspec', 'Outspec'], ['standar', 'Standar']].map(([id, label], i) =>
+      '<button data-tab="' + id + '" class="' + (tab === id ? 'on' : '') + '">' + label + (counts[i] ? '<i>' + counts[i] + '</i>' : '') + '</button>').join('');
+    if (tab === 'outspec') {
+      list.innerHTML = fails.map((l, i) => row(i, logName(l), (l.profileName || 'Double Seam') + ' (' + time(l.timestamp) + ')')).join('') || empty('Belum ada outspec.');
+    } else if (tab === 'standar') {
+      list.innerHTML = changes.map((c, i) => row(i, logName(c) + ': ' + c.profileName, c.summary + ' (' + time(c.at) + ')')).join('') || empty('Belum ada perubahan standar.');
+    } else {
+      list.innerHTML = row('*', 'Notifikasi semua device', 'Dengan batas waktu')
+        + row('+', 'Pesan ke device tertentu', 'Pilih dari daftar device')
+        + chats.map(c => row(c.deviceId, name(c), (c.lastFrom === 'dev' ? 'Anda: ' : '') + c.lastText + ' (' + time(c.lastAt) + ')', unread(c) ? 'unread' : '')).join('')
+        + (ownerOn() ? row('logout', 'Keluar akun developer', 'Notifikasi developer di HP ini berhenti') : '');
+    }
   }
   function openList(title, onPick) {
-    app.openSheet(title, '<div id="chatRoot"><div class="chat-list" id="chatInbox"></div></div>', body => {
+    app.openSheet(title, '<div id="chatRoot"><div class="chat-tabs" id="chatTabs"></div><div class="chat-list" id="chatInbox"></div></div>', body => {
       body.querySelector('#chatInbox').addEventListener('click', e => {
         const b = e.target.closest('.chat-row'); if (b) onPick(b.dataset.id);
       });
+      body.querySelector('#chatTabs').addEventListener('click', e => {
+        const b = e.target.closest('button'); if (b) { tab = b.dataset.tab; paintInbox(); }
+      });
     });
+    app.dom.sheet.classList.add('show');
   }
-  function openInbox() {
-    askPermission(); view = 'inbox';
-    if (ownerOn()) {
-      localStorage.setItem('ds_owner_logs', String(Math.max(Date.now(), ...fails.map(l => l.timestamp))));
-      ownerAlert = null;
+  function pick(id) {
+    if (tab === 'outspec') {
+      const l = fails[id];
+      return openDevThread(l.deviceId, 'Hasil ' + (l.profileName || 'Double Seam') + ' (' + time(l.timestamp) + ') di luar standar. Mohon dicek.', logName(l));
     }
-    openList('Pesan Device', id => id === 'logout' ? (app.closeSheet(), auth.signOut().then(() => app.applyAppLock()))
-      : id.startsWith('log:') ? openDevThread(id.slice(4), 'Hasil Double Seam di luar standar. Mohon dicek.')
-      : id === '*' ? openBroadcast() : id === '+' ? openPicker() : openDevThread(id));
+    if (tab === 'standar') {
+      const c = changes[id];
+      return openDevThread(c.deviceId, ('Standar "' + c.profileName + '" diubah: ' + c.summary + '. Mohon konfirmasi alasannya.').slice(0, 500), logName(c));
+    }
+    if (id === 'logout') { app.closeSheet(); return auth.signOut().then(() => app.applyAppLock()); }
+    return id === '*' ? openBroadcast() : id === '+' ? openPicker() : openDevThread(id);
+  }
+  function openInbox(where) {
+    askPermission(); view = 'inbox'; tab = typeof where === 'string' ? where : 'chat';
+    openList('Inbox Developer', pick);
     paintInbox();
   }
   async function openPicker() {
@@ -272,6 +307,8 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const list = docs(await db.collection('devices').get()).sort((a, b) => b.lastSeen - a.lastSeen);
       openList('Pilih Device', id => openDevThread(id));
+      $('chatTabs').remove();
+      tab = 'chat';
       $('chatInbox').innerHTML = list.map(d => row(d.deviceId, d.nickname || d.deviceLabel || d.deviceId, 'Aktif ' + time(d.lastSeen))).join('');
     } catch (e) { fail(e); }
   }
@@ -318,21 +355,52 @@ document.addEventListener('DOMContentLoaded', () => {
 
   auth.onAuthStateChanged(user => {
     stops.concat(stopThread || []).forEach(stop => stop());
-    stops = []; stopThread = null; chats = []; fails = []; ownerAlert = null; signedIn = !!user; paintInbox();
-    if (user) stops.push(watch(db.collection('chats').orderBy('lastAt', 'desc').limit(100),
+    stops = []; stopThread = null; chats = []; fails = []; changes = []; ownerAlert = null; signedIn = !!user; paintInbox();
+    if (!user) return;
+    ['outspec', 'standar'].forEach(k => { if (!seenAt(k)) localStorage.setItem('ds_seen_' + k, String(Date.now())); });
+    stops.push(watch(db.collection('chats').orderBy('lastAt', 'desc').limit(100),
       l => { chats = l; paintInbox(); },
       c => {
         if (!unread(c)) return;
-        if (isOwner) alertOwner('Pesan dari ' + name(c), c.lastText);
+        if (isOwner) alertOwner('chat', 'Pesan dari ' + name(c), c.lastText);
         else notify('Balasan dari ' + name(c));
       }));
-    if (user && isOwner) {
-      if (!logSeen()) localStorage.setItem('ds_owner_logs', String(Date.now()));
-      stops.push(watch(db.collection('activity_logs').orderBy('timestamp', 'desc').limit(50),
-        l => { fails = l.filter(x => x.overallStatus === 'fail' && x.deviceId !== me); paintInbox(); },
-        l => { if (l.overallStatus === 'fail' && l.deviceId !== me) alertOwner('Outspec dari ' + logName(l), l.profileName || 'Cek hasil Double Seam'); }));
-    }
+    stops.push(watch(db.collection('activity_logs').orderBy('timestamp', 'desc').limit(50),
+      l => { fails = l.filter(x => x.overallStatus === 'fail' && x.deviceId !== me); paintInbox(); },
+      l => { if (isOwner && l.overallStatus === 'fail' && l.deviceId !== me) alertOwner('outspec', 'Outspec dari ' + logName(l), l.profileName || 'Cek hasil Double Seam'); }));
+    stops.push(watch(db.collection('standard_changes').orderBy('at', 'desc').limit(30),
+      l => { changes = l.filter(x => x.deviceId !== me); paintInbox(); },
+      c => { if (isOwner && c.deviceId !== me) alertOwner('standar', 'Standar diubah oleh ' + logName(c), c.profileName + ': ' + c.summary); }));
   });
+
+  /* ---------- catat perubahan standar dari device ---------- */
+  async function logChange(profileName, summary) {
+    try {
+      const deviceLabel = (await app.getDeviceInfo()).label;
+      await db.collection('standard_changes').add({ deviceId: me, deviceLabel, profileName: String(profileName).slice(0, 80), summary: summary.slice(0, 400), at: Date.now() });
+    } catch (e) { console.error('Gagal mencatat perubahan standar:', e); }
+  }
+  const store = app.storage;
+  const update = store.updateStandards.bind(store);
+  store.updateStandards = (id, next) => {
+    const profile = store.data.profiles[id];
+    const before = profile ? JSON.parse(JSON.stringify(profile.standards)) : null;
+    update(id, next);
+    if (!before) return;
+    const val = v => v == null || Number.isNaN(v) ? '-' : v;
+    const range = r => val(r && r.min) + ' s/d ' + val(r && r.max);
+    const diff = Object.keys(next).filter(k => range(before[k]) !== range(next[k]))
+      .map(k => k + ' ' + range(before[k]) + ' jadi ' + range(next[k]));
+    if (diff.length) logChange(profile.name, diff.join('; '));
+  };
+  const add = store.addProfile.bind(store);
+  store.addProfile = n => { const id = add(n); logChange(n, 'Profile baru dibuat'); return id; };
+  const remove = store.deleteProfile.bind(store);
+  store.deleteProfile = id => {
+    const profile = id !== 'default' && store.data.profiles[id];
+    remove(id);
+    if (profile) logChange(profile.name, 'Profile dihapus');
+  };
 
   /* ---------- tombol pesan di log outspec ---------- */
   const logArea = $('devLogListArea');
