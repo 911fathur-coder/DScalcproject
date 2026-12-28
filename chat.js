@@ -47,12 +47,24 @@ document.addEventListener('DOMContentLoaded', () => {
   #chatThread textarea{height:46px;border-radius:23px;padding:12px 16px}
   #chatThread #chatSend{width:46px;height:46px;min-height:0;padding:0;border-radius:50%;display:grid;place-items:center}
   #chatSend svg{width:21px;height:21px}
-  .app-picker-btn.chat-pulse{animation:chatPulse 1.3s ease-out infinite}
-  @media (prefers-reduced-motion:reduce){.app-picker-btn.chat-pulse{animation:none;box-shadow:0 0 0 3px var(--red)}}
   .chat-tabs{display:flex;gap:6px;margin-bottom:10px}
   .chat-tabs button{flex:1;border:0;border-radius:14px;padding:9px 4px;background:var(--well);color:var(--label);font-family:inherit;font-weight:700;font-size:13px}
   .chat-tabs button.on{background:var(--accent);color:#1A1000}
   .chat-tabs i{font-style:normal;display:inline-block;margin-left:5px;min-width:17px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;line-height:17px}
+  .chat-btn.has-new{animation:heartBtn 1.5s ease-in-out infinite}
+  .app-picker-btn.chat-pulse{animation:heartCard 1.5s ease-in-out infinite}
+  /* dua ketukan lalu jeda, seperti detak jantung */
+  @keyframes heartBtn{0%,56%,100%{scale:1;box-shadow:var(--shadow-key),0 0 0 0 rgba(240,70,60,0)}
+    10%{scale:1.11;box-shadow:var(--shadow-key),0 0 0 3px rgba(240,70,60,.45)}
+    20%{scale:1;box-shadow:var(--shadow-key),0 0 0 5px rgba(240,70,60,.24)}
+    30%{scale:1.08;box-shadow:var(--shadow-key),0 0 0 8px rgba(240,70,60,.16)}
+    55%{scale:1;box-shadow:var(--shadow-key),0 0 0 14px rgba(240,70,60,0)}}
+  @keyframes heartCard{0%,56%,100%{scale:1;box-shadow:var(--shadow-key),0 0 0 0 rgba(240,70,60,0)}
+    10%{scale:1.04;box-shadow:var(--shadow-key),0 0 0 3px rgba(240,70,60,.4)}
+    20%{scale:1;box-shadow:var(--shadow-key),0 0 0 5px rgba(240,70,60,.22)}
+    30%{scale:1.03;box-shadow:var(--shadow-key),0 0 0 7px rgba(240,70,60,.15)}
+    55%{scale:1;box-shadow:var(--shadow-key),0 0 0 12px rgba(240,70,60,0)}}
+  @media (prefers-reduced-motion:reduce){.chat-btn.has-new,.app-picker-btn.chat-pulse{animation:none;box-shadow:0 0 0 3px var(--red)}}
   .chat-dur{display:flex;gap:8px}
   .chat-note{position:fixed;left:10px;right:10px;margin:0 auto;max-width:440px;top:calc(env(safe-area-inset-top) + 8px);z-index:480;padding:14px 14px 8px;border-radius:30px;color:var(--label);
     background:color-mix(in srgb,var(--bg-elev) 86%,transparent);backdrop-filter:blur(28px) saturate(1.7);-webkit-backdrop-filter:blur(28px) saturate(1.7);
@@ -75,9 +87,6 @@ document.addEventListener('DOMContentLoaded', () => {
   .chat-note .chat-actions button:not(.btn-primary){background:var(--well);color:var(--label)}
   .chat-grab{width:36px;height:4px;margin:9px auto 0;border-radius:2px;background:var(--label-3)}
   @media (prefers-reduced-motion:reduce){.chat-note,.chat-note.show{transform:none;transition:opacity .2s,visibility 0s}.chat-note>*{transform:none}.chat-note.show .chat-ico{animation:none}}
-  #appMenuBtn .chat-badge{animation:chatPulse 1.3s ease-out infinite}
-  @keyframes chatPulse{0%{box-shadow:0 0 0 0 rgba(240,70,60,.7)}100%{box-shadow:0 0 0 12px rgba(240,70,60,0)}}
-  @media (prefers-reduced-motion:reduce){#appMenuBtn .chat-badge{animation:none}}
   .chat-dur{margin-top:10px;align-items:center}
   .chat-dur input,.chat-dur select{border:0;border-radius:12px;padding:8px 10px;background:var(--well);color:var(--label);font-family:inherit;font-size:16px}
   .chat-dur input{width:80px}`;
@@ -90,9 +99,22 @@ document.addEventListener('DOMContentLoaded', () => {
     b.addEventListener('click', onClick);
     return b;
   };
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const spring = (el, frames, duration) => {
+    if (el.animate && !calm.matches) el.animate(frames, { duration, easing: 'cubic-bezier(.22,1,.36,1)' });
+  };
+  // Sentuhan halus untuk tombol & input di seluruh aplikasi (tanpa mengubah gaya aslinya)
+  document.addEventListener('pointerdown', e => {
+    const el = e.target.closest('button, input, textarea, select');
+    if (el && !el.disabled && !el.classList.contains('has-new') && !el.classList.contains('chat-pulse'))
+      spring(el, [{ scale: 1 }, { scale: .95, offset: .3 }, { scale: 1 }], 380);
+  }, { passive: true });
   const badge = (btn, n) => {
     const el = btn.querySelector('.chat-badge');
-    el.textContent = n > 9 ? '9+' : n; el.style.display = n ? 'block' : 'none';
+    const text = n > 9 ? '9+' : String(n), changed = n && el.textContent !== text;
+    el.textContent = text; el.style.display = n ? 'block' : 'none';
+    btn.classList.toggle('has-new', !!n);
+    if (changed) spring(el, [{ scale: 0 }, { scale: 1.25 }, { scale: 1 }], 420);
   };
   // Chat digabung ke tombol menu aplikasi; angka notifikasi muncul di tombol itu
   const fab = $('appMenuBtn');
@@ -170,7 +192,11 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   const paint = (list, mineFrom) => {
     const log = $('chatLog'); if (!log) return;
-    log.innerHTML = bubbles(list, mineFrom); log.scrollTop = log.scrollHeight;
+    const before = log.querySelectorAll('.chat-msg').length;
+    log.innerHTML = bubbles(list, mineFrom);
+    if (before) [...log.querySelectorAll('.chat-msg')].slice(before).forEach(m =>
+      spring(m, [{ opacity: 0, translate: '0 14px', scale: .92 }, { opacity: 1, translate: '0 0', scale: 1 }], 420));
+    log.scrollTo({ top: log.scrollHeight, behavior: before && !calm.matches ? 'smooth' : 'auto' });
   };
   function openThread(title, onSend, draft) {
     app.dom.sheet.classList.add('chat-sheet');
