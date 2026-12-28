@@ -180,6 +180,17 @@ document.addEventListener('DOMContentLoaded', () => {
   /* ---------- tampilan percakapan ---------- */
   let view = null; // {type, deviceId, render}
   const isOpen = () => $('chatRoot') && app.dom.sheet.classList.contains('show');
+  // Tanda dibaca: tiap sisi menyimpan waktu pesan lawan yang terakhir dilihat
+  let readAt = 0;
+  const marked = {};
+  const receipt = id => db.collection('receipts').doc(id);
+  function markRead(id, side, list) {
+    const at = Math.max(0, ...list.filter(m => m.from !== side && !m.all).map(m => m.at));
+    const key = id + side;
+    if (!at || document.hidden || marked[key] >= at) return;
+    marked[key] = at;
+    receipt(id).set({ [side + 'Read']: at }, { merge: true }).catch(err => { delete marked[key]; console.error('Receipt:', err); });
+  }
   const bubbles = (list, mineFrom) => {
     let day = '';
     return list.map(m => {
@@ -187,7 +198,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const sep = label === day ? '' : '<div class="chat-day">' + label + '</div>';
       day = label;
       return sep + '<div class="chat-msg' + (m.from === mineFrom ? ' mine' : '') + '">' + esc(m.text)
-        + '<small>' + d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + '</small></div>';
+        + '<small>' + d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+        + (m.from === mineFrom && !m.all ? (m.at <= readAt ? ' · ✓✓ Dibaca' : ' · ✓ Terkirim') : '') + '</small></div>';
     }).join('') || '<div class="empty-state"><p>Belum ada pesan.</p></div>';
   };
   const paint = (list, mineFrom) => {
@@ -218,7 +230,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /* ---------- sisi device ---------- */
-  let mine = [], all = [], current = null;
+  let mine = [], all = [], current = null, myRead = 0;
   const seen = () => Number(localStorage.getItem('ds_chat_seen') || 0);
   const closed = () => JSON.parse(localStorage.getItem('ds_chat_closed') || '[]');
   const active = () => all.filter(b => b.expiresAt > Date.now());
@@ -234,6 +246,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (isOpen() && view === 'device') {
       const list = thread();
       paint(list, 'device');
+      markRead(me, 'device', mine);
       active().forEach(b => close(b.id));
       localStorage.setItem('ds_chat_seen', String(Math.max(Date.now(), ...list.map(m => m.at))));
     }
@@ -256,7 +269,7 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshDevice();
   }
   function openDevice(announcement) {
-    askPermission(); view = 'device';
+    askPermission(); view = 'device'; readAt = myRead;
     openThread('Developer', async text => {
       const reply = announcement ? '[Balasan pengumuman] ' + text : text;
       await send(me, 'device', reply, (await app.getDeviceInfo()).label);
@@ -287,6 +300,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const n = current; dismiss(n); if (n.owner) return openInbox(n.tab); openDevice(n.id ? n.text : null);
   });
   closeBtn.addEventListener('click', () => dismiss(current));
+  receipt(me).onSnapshot(d => { if (view === 'device') readAt = (d.data() || {}).devRead || 0; myRead = (d.data() || {}).devRead || 0; refreshDevice(); }, err => console.error('Receipt:', err));
   watch(db.collection('chats').doc(me).collection('messages').orderBy('at', 'desc').limit(100),
     l => { mine = l; refreshDevice(); }, m => { if (m.from === 'dev' && !(isOpen() && view === 'device')) notify('Pesan baru dari developer'); });
   db.collection('broadcasts').orderBy('at', 'desc').limit(30).onSnapshot(s2 => {
@@ -377,12 +391,22 @@ document.addEventListener('DOMContentLoaded', () => {
     view = id;
     const ref = db.collection('chats').doc(id);
     openThread(title || name(chats.find(c => c.deviceId === id) || { deviceId: id }), text => send(id, 'dev', text), draft);
-    stopThread = ref.collection('messages').orderBy('at', 'desc').limit(100).onSnapshot(s => {
+    let list = [];
+    readAt = 0;
+    const show = () => {
       if (!isOpen() || view !== id) return;
-      paint(docs(s).reverse(), 'dev');
+      paint(list, 'dev');
+      markRead(id, 'dev', list);
       const c = chats.find(x => x.deviceId === id);
       if (c && unread(c)) ref.set({ devReadAt: Date.now() }, { merge: true }).catch(fail);
-    }, fail);
+    };
+    const stopMessages = ref.collection('messages').orderBy('at', 'desc').limit(100)
+      .onSnapshot(s2 => { list = docs(s2).reverse(); show(); }, fail);
+    const stopReceipt = receipt(id).onSnapshot(d => {
+      if (view !== id) return;
+      readAt = (d.data() || {}).deviceRead || 0; show();
+    }, err => console.error('Receipt:', err));
+    stopThread = () => { stopMessages(); stopReceipt(); };
   }
   function paintActive() {
     const list = $('chatActive'); if (!list) return;
@@ -412,6 +436,8 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     paintActive();
   }
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshDevice(); });
 
   auth.onAuthStateChanged(user => {
     stops.concat(stopThread || []).forEach(stop => stop());
