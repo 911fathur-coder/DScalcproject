@@ -4,6 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!app || !db || !auth) return;
   const me = app.getDeviceId();
   const $ = id => document.getElementById(id);
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 
   const css = document.createElement('style');
   css.textContent = `
