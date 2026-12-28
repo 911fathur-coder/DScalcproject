@@ -9,6 +9,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const css = document.createElement('style');
   css.textContent = `
   .chat-btn{position:relative}
+  .app-picker-icon .chat-badge{display:none!important}
   .chat-badge{position:absolute;top:5px;right:5px;min-width:18px;height:18px;padding:0 5px;border-radius:10px;background:var(--red);color:#fff;font-family:inherit;font-size:11px;font-weight:700;line-height:18px;display:none}
   .chat-log{height:46vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 2px}
   .chat-msg{max-width:82%;align-self:flex-start;padding:9px 13px;border-radius:18px;background:var(--well);color:var(--label);white-space:pre-wrap;overflow-wrap:anywhere;font-size:14.5px}
@@ -52,9 +53,23 @@ document.addEventListener('DOMContentLoaded', () => {
     const el = btn.querySelector('.chat-badge');
     el.textContent = n > 9 ? '9+' : n; el.style.display = n ? 'block' : 'none';
   };
-  const fab = makeBtn('nav-btn', 'Chat developer', () => openDevice());
-  fab.style.display = 'none'; // muncul hanya jika sudah ada percakapan
-  $('themeToggle').before(fab);
+  // Chat digabung ke tombol menu aplikasi; angka notifikasi muncul di tombol itu
+  const fab = $('appMenuBtn');
+  fab.classList.add('chat-btn');
+  fab.insertAdjacentHTML('beforeend', '<span class="chat-badge"></span>');
+  const picker = app.openAppPicker.bind(app);
+  app.openAppPicker = () => {
+    picker();
+    const list = app.dom.sheetBody.querySelector('.app-picker-options');
+    if (!list || !mine.length) return;
+    const n = mine.filter(m => m.from === 'dev' && m.at > seen()).length;
+    const item = document.createElement('button');
+    item.className = 'app-picker-btn';
+    item.innerHTML = '<span class="app-picker-icon" style="background:var(--accent);color:#fff">' + BELL + '</span><span class="app-picker-text"><span class="app-picker-title">Chat Developer</span>'
+      + '<span class="app-picker-desc">' + (n ? n + ' pesan baru' : 'Buka percakapan') + '</span></span>';
+    item.addEventListener('click', () => openDevice());
+    list.prepend(item);
+  };
   const note = document.createElement('div');
   note.className = 'chat-note'; note.setAttribute('role', 'alert');
   note.innerHTML = '<b></b><p></p><div><button class="btn btn-primary">Balas</button><button class="btn">Tutup</button></div>';
@@ -146,7 +161,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const fresh = sorted().filter(m => m.from === 'dev' && m.at > seen());
     badge(fab, fresh.length);
-    fab.style.display = mine.length ? '' : 'none';
     // Pesan pribadi didahulukan, lalu pengumuman yang masih berlaku
     const b = active().find(x => !closed().includes(x.id));
     current = fresh.length ? { text: fresh[fresh.length - 1].text } : b || null;
