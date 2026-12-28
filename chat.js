@@ -53,11 +53,28 @@ document.addEventListener('DOMContentLoaded', () => {
   .chat-tabs button{flex:1;border:0;border-radius:14px;padding:9px 4px;background:var(--well);color:var(--label);font-family:inherit;font-weight:700;font-size:13px}
   .chat-tabs button.on{background:var(--accent);color:#1A1000}
   .chat-tabs i{font-style:normal;display:inline-block;margin-left:5px;min-width:17px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;line-height:17px}
-  .chat-note{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 10px);width:calc(100% - 24px);max-width:456px;z-index:480;padding:14px;border-radius:22px;background:var(--bg-elev);color:var(--label);box-shadow:var(--shadow-pop);display:none}
-  .chat-note p{margin:4px 0 10px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:30vh;overflow-y:auto}
-  .chat-note div,.chat-dur{display:flex;gap:8px}
-  .chat-note div{justify-content:flex-end;align-items:center}
-  .chat-note .btn{flex:none;width:auto;height:38px;min-height:0;margin:0;padding:0 20px;font-size:14px}
+  .chat-dur{display:flex;gap:8px}
+  .chat-note{position:fixed;left:10px;right:10px;margin:0 auto;max-width:440px;top:calc(env(safe-area-inset-top) + 8px);z-index:480;padding:14px 14px 8px;border-radius:30px;color:var(--label);
+    background:color-mix(in srgb,var(--bg-elev) 86%,transparent);backdrop-filter:blur(28px) saturate(1.7);-webkit-backdrop-filter:blur(28px) saturate(1.7);
+    box-shadow:0 18px 44px rgba(0,0,0,.2),inset 0 0 0 1px rgba(255,255,255,.14);transform-origin:50% 0;touch-action:none;
+    opacity:0;visibility:hidden;transform:translateY(-24px) scale(.36,.28);
+    transition:transform .36s cubic-bezier(.4,0,.2,1),opacity .24s ease .08s,visibility 0s .36s}
+  .chat-note.show{opacity:1;visibility:visible;transform:none;transition:transform .62s cubic-bezier(.22,1.28,.36,1),opacity .18s ease,visibility 0s}
+  .chat-note>*{opacity:0;transform:translateY(-6px);transition:opacity .15s,transform .15s}
+  .chat-note.show>*{opacity:1;transform:none;transition:opacity .3s ease .16s,transform .45s cubic-bezier(.22,1,.36,1) .16s}
+  .chat-head{display:flex;gap:12px;align-items:flex-start}
+  .chat-ico{flex:none;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:#fff}
+  .chat-ico svg{width:23px;height:23px}
+  .chat-note.show .chat-ico{animation:chatRing .9s ease-out .35s 2}
+  @keyframes chatRing{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 60%,transparent)}100%{box-shadow:0 0 0 11px transparent}}
+  .chat-body{flex:1;min-width:0}
+  .chat-body b{display:block;font-size:15px}
+  .chat-body p{margin:2px 0 0;font-size:14px;line-height:1.4;color:var(--label-2);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .chat-actions{display:flex;gap:8px;margin-top:12px}
+  .chat-note .chat-actions button{flex:1;width:auto;height:40px;min-height:0;margin:0;padding:0;border-radius:20px;box-shadow:none;font-size:14px}
+  .chat-note .chat-actions button:not(.btn-primary){background:var(--well);color:var(--label)}
+  .chat-grab{width:36px;height:4px;margin:9px auto 0;border-radius:2px;background:var(--label-3)}
+  @media (prefers-reduced-motion:reduce){.chat-note,.chat-note.show{transform:none;transition:opacity .2s,visibility 0s}.chat-note>*{transform:none}.chat-note.show .chat-ico{animation:none}}
   #appMenuBtn .chat-badge{animation:chatPulse 1.3s ease-out infinite}
   @keyframes chatPulse{0%{box-shadow:0 0 0 0 rgba(240,70,60,.7)}100%{box-shadow:0 0 0 12px rgba(240,70,60,0)}}
   @media (prefers-reduced-motion:reduce){#appMenuBtn .chat-badge{animation:none}}
@@ -96,7 +113,9 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   const note = document.createElement('div');
   note.className = 'chat-note'; note.setAttribute('role', 'alert');
-  note.innerHTML = '<b></b><p></p><div><button class="btn btn-primary">Balas</button><button class="btn">Tutup</button></div>';
+  note.innerHTML = '<div class="chat-head"><span class="chat-ico">' + BELL + '</span><div class="chat-body"><b></b><p></p></div></div>'
+    + '<div class="chat-actions"><button class="btn">Tutup</button><button class="btn btn-primary">Balas</button></div><div class="chat-grab"></div>';
+  note.querySelector('.chat-badge').remove();
   document.body.appendChild(note);
   const devBtn = makeBtn('icon-btn', 'Pesan device', () => openInbox());
   document.querySelector('.dev-header-actions').prepend(devBtn);
@@ -105,8 +124,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const docs = snap => snap.docs.map(d => d.data());
   const fail = err => { console.error('Chat:', err); app.showToast('Pesan gagal. Cek koneksi & Firestore Rules.'); };
 
-  function notify(text) {
-    app.showToast(text, 'ok');
+  function notify(text, toast) {
+    if (toast) app.showToast(text, 'ok'); else if (navigator.vibrate) navigator.vibrate(15);
     if (document.hidden && window.Notification && Notification.permission === 'granted') {
       try { new Notification('DS.Calc', { body: text }); } catch (e) { /* Android: perlu service worker */ }
     }
@@ -197,7 +216,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const fresh = newDev().filter(m => m.at > popped());
     const b = active().find(x => !closed().includes(x.id));
     current = (ownerOn() && ownerAlert) || (fresh.length ? { text: fresh[fresh.length - 1].text, at: fresh[fresh.length - 1].at } : b || null);
-    note.style.display = current ? 'block' : 'none';
+    note.classList.toggle('show', !!current);
     if (!current) return;
     replyBtn.textContent = current.owner ? 'Buka' : 'Balas';
     note.querySelector('b').textContent = current.owner ? current.title : current.id ? 'Pengumuman developer' : 'Pesan dari developer';
@@ -222,7 +241,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     setTimeout(refreshDevice, 50);
   }
-  const [replyBtn, closeBtn] = note.querySelectorAll('button');
+  const [closeBtn, replyBtn] = note.querySelectorAll('button');
+  // Geser ke atas untuk menutup
+  let startY = null, moved = 0;
+  const release = () => {
+    if (startY === null) return;
+    startY = null; note.style.transform = note.style.transition = '';
+    if (moved < -45 && current) dismiss(current);
+  };
+  note.addEventListener('pointerdown', e => { if (!e.target.closest('button')) { startY = e.clientY; moved = 0; note.setPointerCapture(e.pointerId); } });
+  note.addEventListener('pointermove', e => {
+    if (startY === null) return;
+    moved = Math.min(0, e.clientY - startY);
+    note.style.transition = 'none'; note.style.transform = 'translateY(' + moved + 'px)';
+  });
+  note.addEventListener('pointerup', release);
+  note.addEventListener('pointercancel', release);
   replyBtn.addEventListener('click', () => {
     const n = current; dismiss(n); if (n.owner) return openInbox(n.tab); openDevice(n.id ? n.text : null);
   });
@@ -363,7 +397,7 @@ document.addEventListener('DOMContentLoaded', () => {
       c => {
         if (!unread(c)) return;
         if (isOwner) alertOwner('chat', 'Pesan dari ' + name(c), c.lastText);
-        else notify('Balasan dari ' + name(c));
+        else notify('Balasan dari ' + name(c), true);
       }));
     stops.push(watch(db.collection('activity_logs').orderBy('timestamp', 'desc').limit(50),
       l => { fails = l.filter(x => x.overallStatus === 'fail' && x.deviceId !== me); paintInbox(); },
