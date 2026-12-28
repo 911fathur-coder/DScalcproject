@@ -65,6 +65,13 @@ document.addEventListener('DOMContentLoaded', () => {
     30%{scale:1.03;box-shadow:var(--shadow-key),0 0 0 7px rgba(240,70,60,.15)}
     55%{scale:1;box-shadow:var(--shadow-key),0 0 0 12px rgba(240,70,60,0)}}
   @media (prefers-reduced-motion:reduce){.chat-btn.has-new,.app-picker-btn.chat-pulse{animation:none;box-shadow:0 0 0 3px var(--red)}}
+  #chatThread .chat-msg.mine[data-id]{cursor:pointer}
+  .chat-msg.gone{font-style:italic;opacity:.6}
+  .chat-undo,.chat-del,.chat-wipe{border:0;border-radius:14px;padding:7px 14px;background:var(--well);color:var(--red);font-family:inherit;font-weight:700;font-size:13px}
+  .chat-undo{align-self:flex-end;flex:none}
+  .chat-wipe{display:block;margin:0 auto 6px}
+  .chat-item{display:flex;gap:6px;align-items:stretch;margin-bottom:8px}
+  .chat-item .chat-row{margin:0;flex:1;min-width:0}
   .chat-dur{display:flex;gap:8px}
   .chat-note{position:fixed;left:10px;right:10px;margin:0 auto;max-width:440px;top:calc(env(safe-area-inset-top) + 8px);z-index:480;padding:14px 14px 8px;border-radius:30px;color:var(--label);
     background:color-mix(in srgb,var(--bg-elev) 86%,transparent);backdrop-filter:blur(28px) saturate(1.7);-webkit-backdrop-filter:blur(28px) saturate(1.7);
@@ -143,7 +150,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelector('.dev-header-actions').prepend(devBtn);
 
   const time = t => new Date(t).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
-  const docs = snap => snap.docs.map(d => d.data());
+  const docs = snap => snap.docs.map(d => ({ ...d.data(), id: d.id }));
   const fail = err => { console.error('Chat:', err); app.showToast('Pesan gagal. Cek koneksi & Firestore Rules.'); };
 
   function notify(text, toast) {
@@ -197,13 +204,50 @@ document.addEventListener('DOMContentLoaded', () => {
       const d = new Date(m.at), label = d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
       const sep = label === day ? '' : '<div class="chat-day">' + label + '</div>';
       day = label;
-      return sep + '<div class="chat-msg' + (m.from === mineFrom ? ' mine' : '') + '">' + esc(m.text)
+      return sep + '<div class="chat-msg' + (m.from === mineFrom ? ' mine' : '') + (m.deleted ? ' gone' : '') + '"'
+        + (m.from === mineFrom && m.id && !m.deleted && !m.all ? ' data-id="' + esc(m.id) + '"' : '') + '>' + (m.deleted ? 'Pesan ditarik' : esc(m.text))
         + '<small>' + d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-        + (m.from === mineFrom && !m.all ? (m.at <= readAt ? ' · ✓✓ Dibaca' : ' · ✓ Terkirim') : '') + '</small></div>';
+        + (m.from === mineFrom && !m.all && !m.deleted ? (m.at <= readAt ? ' · ✓✓ Dibaca' : ' · ✓ Terkirim') : '') + '</small></div>';
     }).join('') || '<div class="empty-state"><p>Belum ada pesan.</p></div>';
   };
+  let shown = [];
+  // Tekan dua kali: tombol pertama meminta konfirmasi
+  const sure = btn => {
+    if (btn.dataset.armed) return true;
+    const label = btn.textContent;
+    btn.dataset.armed = '1'; btn.textContent = 'Yakin hapus?';
+    setTimeout(() => { delete btn.dataset.armed; btn.textContent = label; }, 3000);
+    return false;
+  };
+  async function retract(msgId) {
+    const deviceId = view === 'device' ? me : view, ref = db.collection('chats').doc(deviceId);
+    const own = shown.filter(m => !m.all);
+    const newest = own.length && own[own.length - 1].id === msgId;
+    await ref.collection('messages').doc(msgId).set({ text: '', deleted: true }, { merge: true });
+    if (newest) await ref.set({ lastText: 'Pesan ditarik' }, { merge: true });
+  }
+  function onLogClick(e) {
+    const undo = e.target.closest('.chat-undo');
+    if (undo) return retract(undo.dataset.id).catch(fail);
+    const bubble = e.target.closest('.chat-msg[data-id]'), old = e.currentTarget.querySelector('.chat-undo');
+    const same = old && bubble && old.dataset.id === bubble.dataset.id;
+    if (old) old.remove();
+    if (bubble && !same) bubble.insertAdjacentHTML('afterend', '<button class="chat-undo" data-id="' + esc(bubble.dataset.id) + '">Tarik pesan</button>');
+  }
+  async function wipeChat(id) {
+    const ref = db.collection('chats').doc(id);
+    const all = await ref.collection('messages').get();
+    for (let i = 0; i < all.docs.length; i += 400) {
+      const batch = db.batch();
+      all.docs.slice(i, i + 400).forEach(d => batch.delete(ref.collection('messages').doc(d.id)));
+      await batch.commit();
+    }
+    await ref.delete();
+    await receipt(id).delete();
+  }
   const paint = (list, mineFrom) => {
     const log = $('chatLog'); if (!log) return;
+    shown = list;
     const before = log.querySelectorAll('.chat-msg').length;
     log.innerHTML = bubbles(list, mineFrom);
     if (before) [...log.querySelectorAll('.chat-msg')].slice(before).forEach(m =>
@@ -223,6 +267,7 @@ document.addEventListener('DOMContentLoaded', () => {
         input.focus();
       };
       input.value = draft || '';
+      body.querySelector('#chatLog').addEventListener('click', onLogClick);
       body.querySelector('#chatSend').addEventListener('click', submit);
       input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
     });
@@ -236,11 +281,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const active = () => all.filter(b => b.expiresAt > Date.now());
   const sorted = () => mine.slice().sort((a, b) => a.at - b.at);
   const popped = () => Number(localStorage.getItem('ds_chat_popup') || 0);
-  const newDev = () => sorted().filter(m => m.from === 'dev' && m.at > seen());
+  const newDev = () => sorted().filter(m => m.from === 'dev' && !m.deleted && m.at > seen());
   // Pengumuman yang sudah ditutup tetap dihitung belum dibaca sampai chat dibuka
   const unreadCount = () => newDev().length + all.filter(b => closed().includes(b.id) && b.at > seen()).length;
   const thread = () => mine.concat(all.filter(b => b.expiresAt > Date.now() || closed().includes(b.id))
-    .map(b => ({ from: 'dev', at: b.at, text: 'Pengumuman: ' + b.text }))).sort((a, b) => a.at - b.at);
+    .map(b => ({ from: 'dev', at: b.at, all: true, text: 'Pengumuman: ' + b.text }))).sort((a, b) => a.at - b.at);
   const close = id => { if (!closed().includes(id)) localStorage.setItem('ds_chat_closed', JSON.stringify(closed().concat(id).slice(-50))); };
   function refreshDevice() {
     if (isOpen() && view === 'device') {
@@ -316,6 +361,21 @@ document.addEventListener('DOMContentLoaded', () => {
   const row = (id, title, sub, cls) => '<button class="chat-row ' + (cls || '') + '" data-id="' + esc(id) + '"><b>'
     + esc(title) + '</b><small>' + esc(sub) + '</small></button>';
 
+  const hidden = () => JSON.parse(localStorage.getItem('ds_hidden_logs') || '[]');
+  // Outspec hanya disembunyikan (data log asli tetap ada); catatan standar benar-benar dihapus
+  function removeNotes(items) {
+    if (tab === 'outspec') {
+      localStorage.setItem('ds_hidden_logs', JSON.stringify(hidden().concat(items.map(l => l.id)).slice(-300)));
+      fails = fails.filter(l => !items.includes(l));
+    } else {
+      items.forEach(c => db.collection('standard_changes').doc(c.id).delete().catch(fail));
+      changes = changes.filter(c => !items.includes(c));
+    }
+    paintInbox();
+  }
+  const noteRows = (items, render) => items.map((x, i) => '<div class="chat-item">' + render(x, i)
+    + '<button class="chat-del" data-del="' + i + '">Hapus</button></div>').join('')
+    + '<button class="chat-wipe" data-del="all">Hapus semua</button>';
   const ownerCount = () => chats.filter(unread).length + newFails().length + newChanges().length;
   const alertOwner = (where, title, text) => {
     ownerAlert = { owner: true, tab: where, title, text }; refreshDevice(); notify(title + ': ' + text);
@@ -338,9 +398,9 @@ document.addEventListener('DOMContentLoaded', () => {
     $('chatTabs').innerHTML = [['chat', 'Chat'], ['outspec', 'Outspec'], ['standar', 'Standar']].map(([id, label], i) =>
       '<button data-tab="' + id + '" class="' + (tab === id ? 'on' : '') + '">' + label + (counts[i] ? '<i>' + counts[i] + '</i>' : '') + '</button>').join('');
     if (tab === 'outspec') {
-      list.innerHTML = fails.map((l, i) => row(i, logName(l), (l.profileName || 'Double Seam') + ' (' + time(l.timestamp) + ')')).join('') || empty('Belum ada outspec.');
+      list.innerHTML = fails.length ? noteRows(fails, (l, i) => row(i, logName(l), (l.profileName || 'Double Seam') + ' (' + time(l.timestamp) + ')')) : empty('Belum ada outspec.');
     } else if (tab === 'standar') {
-      list.innerHTML = changes.map((c, i) => row(i, logName(c) + ': ' + c.profileName, c.summary + ' (' + time(c.at) + ')')).join('') || empty('Belum ada perubahan standar.');
+      list.innerHTML = changes.length ? noteRows(changes, (c, i) => row(i, logName(c) + ': ' + c.profileName, c.summary + ' (' + time(c.at) + ')')) : empty('Belum ada perubahan standar.');
     } else {
       list.innerHTML = row('*', 'Notifikasi semua device', 'Dengan batas waktu')
         + row('+', 'Pesan ke device tertentu', 'Pilih dari daftar device')
@@ -351,6 +411,12 @@ document.addEventListener('DOMContentLoaded', () => {
   function openList(title, onPick) {
     app.openSheet(title, '<div id="chatRoot"><div class="chat-tabs" id="chatTabs"></div><div class="chat-list" id="chatInbox"></div></div>', body => {
       body.querySelector('#chatInbox').addEventListener('click', e => {
+        const del = e.target.closest('[data-del]');
+        if (del) {
+          const items = tab === 'outspec' ? fails : changes, i = del.dataset.del;
+          if (i !== 'all' || sure(del)) removeNotes(i === 'all' ? items.slice() : [items[i]]);
+          return;
+        }
         const b = e.target.closest('.chat-row'); if (b) onPick(b.dataset.id);
       });
       body.querySelector('#chatTabs').addEventListener('click', e => {
@@ -391,6 +457,11 @@ document.addEventListener('DOMContentLoaded', () => {
     view = id;
     const ref = db.collection('chats').doc(id);
     openThread(title || name(chats.find(c => c.deviceId === id) || { deviceId: id }), text => send(id, 'dev', text), draft);
+    $('chatLog').insertAdjacentHTML('beforebegin', '<button class="chat-wipe" id="chatWipe">Hapus percakapan</button>');
+    $('chatWipe').addEventListener('click', e => {
+      if (!sure(e.currentTarget)) return;
+      wipeChat(id).then(() => { app.showToast('Percakapan dihapus', 'ok'); openInbox(); }).catch(fail);
+    });
     let list = [];
     readAt = 0;
     const show = () => {
@@ -452,7 +523,7 @@ document.addEventListener('DOMContentLoaded', () => {
         else notify('Balasan dari ' + name(c), true);
       }));
     stops.push(watch(db.collection('activity_logs').orderBy('timestamp', 'desc').limit(50),
-      l => { fails = l.filter(x => x.overallStatus === 'fail' && x.deviceId !== me); paintInbox(); },
+      l => { fails = l.filter(x => x.overallStatus === 'fail' && x.deviceId !== me && !hidden().includes(x.id)); paintInbox(); },
       l => { if (isOwner && l.overallStatus === 'fail' && l.deviceId !== me) alertOwner('outspec', 'Outspec dari ' + logName(l), l.profileName || 'Cek hasil Double Seam'); }));
     stops.push(watch(db.collection('standard_changes').orderBy('at', 'desc').limit(30),
       l => { changes = l.filter(x => x.deviceId !== me); paintInbox(); },
