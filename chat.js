@@ -8,7 +8,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const css = document.createElement('style');
   css.textContent = `
   .chat-btn{position:relative}
-  .chat-badge{position:absolute;top:-4px;right:-4px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:var(--red);color:#fff;font-family:inherit;font-size:11px;font-weight:700;line-height:19px;display:none}
+  .chat-badge{position:absolute;top:5px;right:5px;min-width:18px;height:18px;padding:0 5px;border-radius:10px;background:var(--red);color:#fff;font-family:inherit;font-size:11px;font-weight:700;line-height:18px;display:none}
   .chat-log{height:46vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 2px}
   .chat-msg{max-width:82%;align-self:flex-start;padding:9px 13px;border-radius:18px;background:var(--well);color:var(--label);white-space:pre-wrap;overflow-wrap:anywhere;font-size:14.5px}
   .chat-msg.mine{align-self:flex-end;background:var(--accent);color:#1A1000}
@@ -21,6 +21,17 @@ document.addEventListener('DOMContentLoaded', () => {
   .chat-row.unread{box-shadow:inset 4px 0 0 var(--red)}
   .chat-list{max-height:60vh;overflow-y:auto}
   .dev-log-send{margin-top:8px}
+  .chat-sheet:has(#chatThread){max-height:94dvh}
+  #chatThread .chat-log{height:calc(90dvh - 220px);min-height:160px;padding:8px 2px}
+  .chat-log>:first-child{margin-top:auto}
+  .chat-day{align-self:center;font-size:12px;color:var(--label-2);padding:3px 10px;border-radius:10px;background:var(--well)}
+  #chatThread .chat-msg{flex:none;border-bottom-left-radius:5px}
+  #chatThread .chat-msg.mine{border-bottom-left-radius:18px;border-bottom-right-radius:5px}
+  #chatThread .chat-msg small{text-align:right}
+  #chatThread .chat-form{align-items:flex-end;padding-bottom:6px}
+  #chatThread textarea{height:46px;border-radius:23px;padding:12px 16px}
+  #chatThread #chatSend{width:46px;height:46px;min-height:0;padding:0;border-radius:50%;display:grid;place-items:center}
+  #chatSend svg{width:21px;height:21px}
   .chat-note{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 10px);width:calc(100% - 24px);max-width:456px;z-index:480;padding:14px;border-radius:22px;background:var(--bg-elev);color:var(--label);box-shadow:var(--shadow-pop);display:none}
   .chat-note p{margin:4px 0 10px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:30vh;overflow-y:auto}
   .chat-note div,.chat-dur{display:flex;gap:8px}
@@ -88,26 +99,37 @@ document.addEventListener('DOMContentLoaded', () => {
   /* ---------- tampilan percakapan ---------- */
   let view = null; // {type, deviceId, render}
   const isOpen = () => $('chatRoot') && app.dom.sheet.classList.contains('show');
-  const bubbles = (list, mineFrom) => list.map(m =>
-    '<div class="chat-msg' + (m.from === mineFrom ? ' mine' : '') + '">' + esc(m.text)
-    + '<small>' + (m.all ? 'Untuk semua device, ' : '') + time(m.at) + '</small></div>').join('')
-    || '<div class="empty-state"><p>Belum ada pesan.</p></div>';
+  const bubbles = (list, mineFrom) => {
+    let day = '';
+    return list.map(m => {
+      const d = new Date(m.at), label = d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+      const sep = label === day ? '' : '<div class="chat-day">' + label + '</div>';
+      day = label;
+      return sep + '<div class="chat-msg' + (m.from === mineFrom ? ' mine' : '') + '">' + esc(m.text)
+        + '<small>' + d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + '</small></div>';
+    }).join('') || '<div class="empty-state"><p>Belum ada pesan.</p></div>';
+  };
   const paint = (list, mineFrom) => {
     const log = $('chatLog'); if (!log) return;
     log.innerHTML = bubbles(list, mineFrom); log.scrollTop = log.scrollHeight;
   };
   function openThread(title, onSend, draft) {
-    app.openSheet(title, '<div id="chatRoot"><div class="chat-log" id="chatLog"></div><div class="chat-form">'
-      + '<textarea id="chatText" rows="2" maxlength="500" placeholder="Tulis pesan"></textarea>'
-      + '<button class="btn btn-primary" id="chatSend">Kirim</button></div></div>', body => {
+    app.dom.sheet.classList.add('chat-sheet');
+    app.openSheet(title, '<div id="chatRoot"><div id="chatThread"><div class="chat-log" id="chatLog"></div><div class="chat-form">'
+      + '<textarea id="chatText" rows="1" maxlength="500" placeholder="Tulis pesan"></textarea>'
+      + '<button class="btn btn-primary" id="chatSend" aria-label="Kirim"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5 22 12 3 3.500v6.600L15 12 3 13.900z"/></svg></button></div></div></div>', body => {
       const input = body.querySelector('#chatText');
-      input.value = draft || '';
-      body.querySelector('#chatSend').addEventListener('click', () => {
+      const submit = () => {
         const text = input.value.trim(); if (!text) return;
         input.value = '';
         onSend(text).catch(err => { input.value = text; fail(err); });
-      });
+        input.focus();
+      };
+      input.value = draft || '';
+      body.querySelector('#chatSend').addEventListener('click', submit);
+      input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
     });
+    app.dom.sheet.classList.add('show'); // agar pesan pertama langsung tergambar
   }
 
   /* ---------- sisi device ---------- */
@@ -139,7 +161,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function openDevice(announcement) {
     askPermission(); view = 'device';
-    openThread('Chat Developer', async text => {
+    openThread('Developer', async text => {
       const reply = announcement ? '[Balasan pengumuman] ' + text : text;
       await send(me, 'device', reply, (await app.getDeviceInfo()).label);
     });
@@ -155,7 +177,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   closeBtn.addEventListener('click', () => dismiss(current));
   watch(db.collection('chats').doc(me).collection('messages').orderBy('at', 'desc').limit(100),
-    l => { mine = l; refreshDevice(); }, m => { if (m.from === 'dev') notify('Pesan baru dari developer'); });
+    l => { mine = l; refreshDevice(); }, m => { if (m.from === 'dev' && !(isOpen() && view === 'device')) notify('Pesan baru dari developer'); });
   db.collection('broadcasts').orderBy('at', 'desc').limit(30).onSnapshot(s2 => {
     all = s2.docs.map(d => ({ ...d.data(), id: d.id }));
     refreshDevice(); paintActive();
@@ -196,11 +218,11 @@ document.addEventListener('DOMContentLoaded', () => {
       $('chatInbox').innerHTML = list.map(d => row(d.deviceId, d.nickname || d.deviceLabel || d.deviceId, 'Aktif ' + time(d.lastSeen))).join('');
     } catch (e) { fail(e); }
   }
-  function openDevThread(id, draft) {
+  function openDevThread(id, draft, title) {
     if (stopThread) stopThread();
     view = id;
     const ref = db.collection('chats').doc(id);
-    openThread(name(chats.find(c => c.deviceId === id) || { deviceId: id }), text => send(id, 'dev', text), draft);
+    openThread(title || name(chats.find(c => c.deviceId === id) || { deviceId: id }), text => send(id, 'dev', text), draft);
     stopThread = ref.collection('messages').orderBy('at', 'desc').limit(100).onSnapshot(s => {
       if (!isOpen() || view !== id) return;
       paint(docs(s).reverse(), 'dev');
@@ -257,7 +279,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const when = card.querySelector('.dev-log-time').textContent;
         const profile = card.querySelector('.dev-log-row .v').textContent;
         const out = card.querySelector('.dev-log-status.fail');
-        openDevThread(block.dataset.deviceId, out ? 'Hasil ' + profile + ' (' + when + ') di luar standar. Mohon dicek.' : '');
+        openDevThread(block.dataset.deviceId, out ? 'Hasil ' + profile + ' (' + when + ') di luar standar. Mohon dicek.' : '', card.querySelector('.dev-log-device').textContent);
       });
       card.appendChild(b);
     });
